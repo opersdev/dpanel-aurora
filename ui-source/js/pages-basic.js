@@ -652,13 +652,20 @@
       root.innerHTML = DP.searchbar('compose-search', '搜索项目…', DP.ui.composeQuery) +
         `<div class="row between" style="margin-bottom:10px"><span class="small muted">共 ${list.length} 个编排项目</span><div class="row">${DP.iconBtn('refresh', 'refresh')}${DP.iconBtn('create', 'plus')}</div></div>` +
         (list.length ? list.map(x => `<div class="item-card" data-id="${esc(String(x.id))}"${x.id ? '' : ' data-ext="1"'}><div class="row"><div class="avatar-sm" style="background:var(--primary-soft);color:var(--primary)">${icon('code')}</div><div class="grow"><div class="title">${esc(x.title || x.name)}</div><div class="sub">${esc(x.name)} · ${cntOf(x)} 个容器 · ${esc(typeOf(x))}</div></div><span class="chip ${isRunning(x) ? 'green' : ''}">${isRunning(x) ? '已部署' : '未运行'}</span></div>
-          ${x.id ? `<div class="action-row"><button class="action-btn" data-co="detail">${icon('eye')}查看 YAML</button><button class="action-btn" data-co="deploy">${icon('play')}部署</button><button class="action-btn" data-co="destroy">${icon('stop')}销毁</button></div>` : `<div class="small muted" style="padding:4px 8px">外部编排项目 · 后端未收录，仅展示状态</div>`}</div>`).join('') : DP.empty('暂无 Compose 项目', 'code'));
+          ${x.id ? `<div class="action-row"><button class="action-btn" data-co="detail">${icon('eye')}查看 YAML</button><button class="action-btn" data-co="deploy">${icon('play')}部署</button><button class="action-btn" data-co="destroy">${icon('stop')}销毁</button><button class="action-btn danger" data-co="del">${icon('trash')}删除项目</button></div>` : `<div class="small muted" style="padding:4px 8px">外部编排项目 · 后端未收录，仅展示状态</div>`}</div>`).join('') : DP.empty('暂无 Compose 项目', 'code'));
       this.bind(root);
     },
     bind(root) {
       DP.bindSearch(root, 'compose-search', 'composeQuery', () => pages.compose.render(root));
       const r = root.querySelector('[data-act="refresh"]'); if (r) r.onclick = () => pages.compose.render(root);
       const c = root.querySelector('[data-act="create"]'); if (c) c.onclick = () => this.create();
+      /* 点击卡片进入项目详情（显示运行容器）；按钮区点击不触发；外部项目（id=0）仅提示 */
+      DP.on(root, 'click', '.item-card', (e, t) => {
+        if (e.target.closest('[data-co]') || e.target.closest('.action-row')) return;
+        const id = String(t.dataset.id || '');
+        if (!(Number(id) > 0)) return DP.toast('外部编排项目 · 后端未收录，仅展示状态');
+        this.openDetail(id, root);
+      });
       DP.on(root, 'click', '[data-co]', async (e, t) => {
         e.stopPropagation(); const id = String(t.closest('.item-card').dataset.id), a = t.dataset.co;
         if (a === 'detail') {
@@ -689,7 +696,83 @@
         }
         if (a === 'deploy') await safe(async () => { await DP.api('/app/compose/container-deploy', { id, environment: [], createPath: true }); DP.toast('部署任务已提交', 'ok'); pages.compose.render(root); });
         if (a === 'destroy') DP.confirm({ title: '销毁项目', text: '将停止并移除该项目下的容器。', danger: true, okText: '销毁', onOk: async () => { await safe(() => DP.api('/app/compose/container-destroy', { id, deleteImage: false, deleteVolume: false, deleteData: false, deletePath: false })); DP.toast('已销毁', 'ok'); pages.compose.render(root); } });
+        if (a === 'del') this.delProject(id, root);
       });
+    },
+    /* 项目详情：运行容器列表 + YAML 编辑 + 快捷操作 */
+    async openDetail(id, root) {
+      if (!(Number(id) > 0)) return DP.toast('外部编排项目 · 后端未收录，仅展示状态');
+      await safe(async () => {
+        const d = await DP.api('/app/compose/get-detail', { id }); // 后端 id 为 string 类型，必须传字符串
+        // 真实返回: {yaml:[主,覆盖], detail:{id,name,title,setting}, project, containerList:[{name,service,state,status,health,publishers}], error}
+        const detail = d.detail || d.info || d;
+        const setting = detail.setting || {};
+        const yamlText = Array.isArray(d.yaml) ? (d.yaml[0] || '') : (d.yaml || detail.yaml || '');
+        const name = detail.name || '';
+        const title = detail.title || name;
+        const type = setting.type || detail.type || 'local';
+        const containers = d.containerList || [];
+        if (d.error) DP.toast(d.error, 'err');
+        const stCls = s => /^running/i.test(s || '') ? 'green' : (/paused/i.test(s || '') ? 'amber' : '');
+        const portsOf = c => (c.publishers || []).map(p => p.publishedPort ? `${p.publishedPort}→${p.targetPort || ''}${p.protocol && p.protocol !== 'tcp' ? '/' + p.protocol : ''}` : '').filter(Boolean).join('  ');
+        DP.sheet({ title: title || name, sub: `${name} · ${type}`, full: true,
+          body: `
+            <div class="form-field"><label>运行容器（${containers.length}）</label></div>
+            ${containers.length ? containers.map(c => `<div class="item-card"><div class="row"><div class="avatar-sm ${stCls(c.state) || 'blue'}">${icon('box')}</div><div class="grow"><div class="title">${esc(c.name)}</div><div class="sub">${esc(c.service || '')}${c.status ? ' · ' + esc(c.status) : ''}${c.health ? ' · ' + esc(c.health) : ''}${portsOf(c) ? '<br><span class="mono">' + esc(portsOf(c)) + '</span>' : ''}</div></div><span class="chip ${stCls(c.state)}">${esc(c.state || '未知')}</span></div></div>`).join('') : `<p class="small muted">该项目下暂无运行容器，可点击下方「部署」启动。</p>`}
+            <div class="form-field" style="margin-top:14px"><label>docker-compose.yml</label><textarea id="compose-yaml" style="min-height:240px">${esc(yamlText)}</textarea></div>
+            ${Array.isArray(d.yaml) && d.yaml[1] ? `<div class="form-field"><label>覆盖配置 (override)</label><textarea id="compose-yaml-override" style="min-height:100px">${esc(d.yaml[1])}</textarea></div>` : ''}
+            <div class="action-row" style="margin-top:10px">
+              <button class="action-btn" data-cx="deploy">${icon('play')}部署</button>
+              <button class="action-btn" data-cx="destroy">${icon('stop')}销毁</button>
+              <button class="action-btn danger" data-cx="del">${icon('trash')}删除项目</button>
+            </div>`,
+          actions: `<button class="btn ghost grow" data-act="cancel">关闭</button><button class="btn primary grow" data-act="save">保存并同步</button>` });
+        const sroot = $('#sheet-root');
+        $('[data-act="cancel"]', sroot).onclick = DP.closeSheet;
+        $('[data-act="save"]', sroot).onclick = async () => {
+          await safe(async () => {
+            const ov = $('#compose-yaml-override');
+            const payload = { id, title, name, yaml: $('#compose-yaml').value, type };
+            if (ov) payload.yamlOverride = ov.value;
+            await DP.api('/app/compose/create', payload);
+            DP.toast('已保存', 'ok'); this.openDetail(id, root); pages.compose.render(root);
+          });
+        };
+        DP.on(sroot, 'click', '[data-cx]', async (e, t) => {
+          const op = t.dataset.cx;
+          if (op === 'deploy') await safe(async () => { await DP.api('/app/compose/container-deploy', { id, environment: [], createPath: true }); DP.toast('部署任务已提交', 'ok'); DP.closeSheet(); pages.compose.render(root); });
+          if (op === 'destroy') DP.confirm({ title: '销毁项目', text: '将停止并移除该项目下的容器，任务记录保留。', danger: true, okText: '销毁', onOk: async () => { await safe(() => DP.api('/app/compose/container-destroy', { id, deleteImage: false, deleteVolume: false, deleteData: false, deletePath: false })); DP.toast('已销毁', 'ok'); DP.closeSheet(); pages.compose.render(root); } });
+          if (op === 'del') this.delProject(id, root);
+        });
+      });
+    },
+    /* 删除项目：删除任务记录并停止移除容器，可选同时删除存储卷/镜像/配置文件目录
+       后端 /app/compose/container-destroy：deleteData 删任务记录，deletePath 删文件目录（需 deleteData） */
+    delProject(id, root) {
+      DP.sheet({ title: '删除 Compose 项目',
+        body: `<p class="small muted">将删除该编排项目的任务记录，并停止移除其下所有容器。</p>
+          <label class="row between switch-row"><span class="mid">同时删除存储卷</span><input type="checkbox" id="del-volume" style="width:auto"></label>
+          <label class="row between switch-row"><span class="mid">同时删除镜像</span><input type="checkbox" id="del-image" style="width:auto"></label>
+          <label class="row between switch-row"><span class="mid">同时删除配置文件目录</span><input type="checkbox" id="del-path" style="width:auto"></label>
+          <p class="small muted" style="color:var(--red);margin-top:10px">删除后不可恢复，请谨慎操作。</p>`,
+        actions: `<button class="btn ghost grow" data-act="cancel">取消</button><button class="btn danger grow" data-act="ok">删除项目</button>` });
+      $('[data-act="cancel"]', $('#sheet-root')).onclick = DP.closeSheet;
+      $('[data-act="ok"]', $('#sheet-root')).onclick = async () => {
+        /* DP.confirm 会重建弹层，勾选值必须先捕获 */
+        const opts = {
+          id,
+          deleteImage: !!($('#del-image') && $('#del-image').checked),
+          deleteVolume: !!($('#del-volume') && $('#del-volume').checked),
+          deleteData: true,
+          deletePath: !!($('#del-path') && $('#del-path').checked),
+        };
+        DP.confirm({ title: '确认删除', text: '确定删除该 Compose 项目？此操作不可恢复。', danger: true, okText: '删除', onOk: async () => {
+          await safe(async () => {
+            await DP.api('/app/compose/container-destroy', opts);
+            DP.closeSheet(); DP.toast('项目已删除', 'ok'); pages.compose.render(DP.$('#content'));
+          });
+        } });
+      };
     },
     create() {
       /* 后端 /app/compose/create 的 type 合法值：text(本地YAML)/remoteUrl(远程URL)/storagePath/store

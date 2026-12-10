@@ -420,7 +420,12 @@
 
           <div class="grid c2">
             ${field('容器类型', `<select id="env-dtype"><option value="docker"${v.dockerType !== 'podman' ? ' selected' : ''}>Docker</option><option value="podman"${v.dockerType === 'podman' ? ' selected' : ''}>Podman</option></select>`)}
-            ${field('系统状态统计', `<select id="env-stat"><option value="0">不开启</option><option value="1"${v.enableSystemStat ? ' selected' : ''}>开启（采集 CPU / 内存）</option></select>`)}
+          </div>
+          <div class="switch-row"><span class="mid">启用主机资源监控</span><div class="switch ${v.enableSystemStat ? 'on' : ''}" id="env-stat"></div></div>
+          <div class="switch-row"><span class="mid">启用独立 Compose 任务目录</span><div class="switch ${v.enableComposePath ? 'on' : ''}" id="env-cpath"></div></div>
+          <div data-block="cpath" style="display:none">
+            ${field('Compose 任务目录', `<input id="env-compose-path" placeholder="/dpanel/compose/compose-N1" value="${esc(v.composePath || '')}">`)}
+            <p class="small muted">留空自动生成 compose-环境名；启用后该环境的编排项目将存放在独立目录，与其他环境的任务相互隔离。</p>
           </div>
           <label class="row between" style="padding:2px 3px 0"><span class="small">保存前测试连接</span><input type="checkbox" id="env-check" checked style="width:auto"></label>`,
         actions: `<button class="btn ghost grow" data-act="cancel">取消</button><button class="btn primary grow" data-act="ok">${isEdit ? '保存' : '添加'}</button>`,
@@ -436,6 +441,7 @@
               if (cur === 'tcp' && k === 'tls') on = $s('#env-tls').checked;
               if (cur === 'ssh' && k === 'ssh-pass') on = $s('#env-ssh-auth').value === 'basic';
               if (cur === 'ssh' && k === 'ssh-key') on = $s('#env-ssh-auth').value === 'pem';
+              if (k === 'cpath') on = $s('#env-cpath').classList.contains('on');
               el.style.display = on ? '' : 'none';
             });
             $s('#env-dtype').disabled = (cur === 'wsl');
@@ -445,6 +451,7 @@
           DP.on($s('#env-type'), 'click', '.seg-item', (e, b) => { cur = b.dataset.t; paintSeg(); paintBlocks(); });
           $s('#env-tls').onchange = paintBlocks;
           $s('#env-ssh-auth').onchange = paintBlocks;
+          $s('#env-cpath').onclick = () => { DP.toggle($s('#env-cpath'), !$s('#env-cpath').classList.contains('on')); paintBlocks(); };
 
           $s('[data-act="cancel"]').onclick = DP.closeSheet;
           $s('[data-act="ok"]').onclick = async () => {
@@ -487,6 +494,10 @@
               if (!distro) return DP.toast('请填写 WSL 发行版名称', 'err');
               p.address = 'wsl://' + distro;
             }
+            p.enableSystemStat = $s('#env-stat').classList.contains('on');
+            p.enableComposePath = $s('#env-cpath').classList.contains('on');
+            /* 后端以面板数据目录为根存相对路径（SafePathJoin+Rel），去掉首部斜杠避免拼出 /dpanel/dpanel/... */
+            if (p.enableComposePath) p.composePath = $s('#env-compose-path').value.trim().replace(/^[/\\]+/, '');
             await safe(async () => {
               await DP.api('/common/env/create', p);
               DP.closeSheet();
