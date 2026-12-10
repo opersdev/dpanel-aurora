@@ -64,4 +64,6 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: android-app/DPanel-*.apk
+          # Release 只发布签名 APK，未签名产物仅保留在 workflow artifact
+          files: android-app/DPanel-signed.apk
+          fail_on_unmatched_files: false
